@@ -6,8 +6,10 @@ import config from "../config/config.js";
 import * as storage from "../services/storageService.js";
 import { sendOtpEmail } from "../utils/emailService.js";
 import { getGoogleAuthUrl, getGoogleUserProfile } from "../utils/googleAuth.js";
+import integration from "../chatbot-integration.cjs";
 
 const { jwtSecret } = config;
+const { issueChatbotTokenSafe } = integration;
 
 /**
  * Generate a cryptographically secure 6-digit OTP.
@@ -168,6 +170,7 @@ const verifyOtp = async (req, res) => {
     res.status(200).json({
       message: "Email verified successfully! Welcome aboard.",
       accessToken: token,
+      chatbotToken: issueChatbotTokenSafe(user),
       user: {
         id: user._id.toString(),
         name: user.username,
@@ -271,6 +274,7 @@ const loginUser = async (req, res) => {
 
     res.json({
       accessToken: token,
+      chatbotToken: issueChatbotTokenSafe(user),
       user: mapUserData(user),
     });
   } catch (err) {
@@ -567,6 +571,7 @@ const googleAuthCallback = async (req, res) => {
     );
 
     // ── Redirect to frontend with token and basic user info in query params ────
+    const chatbotToken = issueChatbotTokenSafe(user);
     const params = new URLSearchParams({
       token,
       userId: user._id.toString(),
@@ -575,6 +580,7 @@ const googleAuthCallback = async (req, res) => {
       role: user.role,
       avatarUrl: user.profileImage || "",
     });
+    if (chatbotToken) params.set("chatbotToken", chatbotToken);
 
     return res.redirect(
       `${config.frontendUrl}/google/callback?${params.toString()}`
