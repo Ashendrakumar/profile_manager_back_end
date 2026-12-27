@@ -1,6 +1,6 @@
 // Standalone chatbot server. Serves the widget + demo page at / and the API at /api.
 //   npm install
-//   npm start            (settings come from environment variables; see README.md)
+//   npm start            (npm scripts preload .env / .env.local; see README.md)
 
 import express from "express";
 import path from "node:path";
@@ -32,6 +32,10 @@ if (allowedOrigins.length) {
     if (req.method === "OPTIONS") return res.sendStatus(204);
     next();
   });
+} else {
+  console.warn(
+    "⚠ ALLOWED_ORIGIN is empty: browsers on other origins (e.g. the portfolio site) will be blocked by CORS.",
+  );
 }
 
 // Health check for Render / uptime monitors

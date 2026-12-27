@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "AI chatbot for the Profile Manager app",
   "scripts": {
-    "start": "node server.js",
-    "token": "node --env-file-if-exists=.env make-token.js",
-    "dev": "node --env-file=.env server.js"
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server.js",
+    "token": "node --env-file-if-exists=.env --env-file-if-exists=.env.local make-token.js",
+    "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server.js"
   },
   "license": "ISC",
   "type": "module",

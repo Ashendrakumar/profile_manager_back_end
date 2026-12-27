@@ -399,7 +399,7 @@ const SCOPE_PROMPTS = {
     "If they ask about other people, politely explain that you can only help with their own profile.",
   public:
     "The person chatting is a public visitor. You only have the public display information shown in the data. " +
-    "If they ask for anything else (contact details, private information), say it isn't available here.",
+    "If they ask for anything else (contact details, private information) that is not in the data, say it isn't available here.",
 };
 
 export async function runChat(history, ds, principal, authHeader = "") {
