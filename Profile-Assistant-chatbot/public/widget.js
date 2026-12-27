@@ -46,6 +46,7 @@
   var script = document.currentScript || document.querySelector('script[src*="widget.js"]');
   var attr = function (n, d) { var v = script && script.getAttribute(n); return v === null || v === undefined || v === "" ? d : v; };
   var API = attr("data-api", new URL(script.src, location.href).origin + "/api").replace(/\/$/, "");
+  var AVATAR = new URL("assistant-avatar.png", script.src).href;
   var TITLE = attr("data-title", "Profile Assistant");
   var GREETING = attr("data-greeting", "We're ready for Profile Assistance! 👋");
   var COLOR = attr("data-color", "#2563eb");
@@ -73,10 +74,10 @@
       ".launcher.show{display:flex}" +
       ".ring{position:absolute;inset:0;border-radius:50%;background:" + COLOR + ";opacity:.35;transform:scale(1);animation:pulse 2.4s ease-out infinite;pointer-events:none}" +
       ".ring.r2{animation-delay:.8s}.ring.r3{animation-delay:1.6s}" +
-      ".bubble{position:relative;z-index:2;width:58px;height:58px;border-radius:50%;border:0;background:linear-gradient(135deg," + COLOR + ",#35d0c7);color:#fff;cursor:pointer;" +
+      ".bubble{position:relative;z-index:2;width:58px;height:58px;border-radius:50%;border:0;padding:0;overflow:hidden;background:linear-gradient(135deg," + COLOR + ",#35d0c7);color:#fff;cursor:pointer;" +
       "box-shadow:0 10px 28px rgba(0,0,0,.28),0 0 0 0 rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;animation:pop .35s ease-out,glow 2.4s ease-in-out infinite}" +
       ".bubble:hover{transform:scale(1.04)}.bubble:active{transform:scale(.98)}" +
-      ".bubble svg{width:28px;height:28px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.25))}" +
+      ".bubble .avatar{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none}" +
       ".launcher.open .ring{animation:none;opacity:0}" +
       ".launcher.open .bubble{animation:none}" +
       "@keyframes pop{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}" +
@@ -111,12 +112,7 @@
       '<div class="launcher" aria-hidden="false">' +
       '  <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>' +
       '  <button class="bubble" aria-label="Open AI assistant">' +
-      '    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
-      '      <path d="M12 2l1.9 4.8L18.7 8.7l-4.8 1.9L12 15.4l-1.9-4.8L5.3 8.7l4.8-1.9L12 2z"/>' +
-      '      <path d="M19 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/>' +
-      '      <path d="M5 13l.75 1.75L7.5 15.5l-1.75.75L5 18l-.75-1.75L2.5 15.5l1.75-.75L5 13z"/>' +
-      '      <circle cx="18.5" cy="5.5" r="1" opacity=".9"/>' +
-      '    </svg>' +
+      '    <img class="avatar" src="' + AVATAR + '" alt="" draggable="false">' +
       '  </button>' +
       '</div>';
 
