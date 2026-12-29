@@ -5,6 +5,9 @@ import { z } from "zod";
 import "dotenv/config";
 import { jwtService } from "../services/jwtService.js";
 import User  from "../models/User.js";
+import integration from "../chatbot-integration.cjs";
+
+const { verifyChatbotToken } = integration;
 
 // -----------------------------------------------------------------
 // Point this at your real model file, e.g. "../models/User.js"
@@ -162,53 +165,71 @@ const sortByIssueDateDesc = (certifications) =>
 // -----------------------------------------------------------------
 // Build a fresh McpServer instance with all tools registered.
 // (Created per-request in stateless mode — see notes below.)
+//
+// `context.userId` is set when the trusted chatbot calls this endpoint with a
+// signed-in user's token in `x-chatbot-user-token`. In that mode the tools act
+// as that user, `authToken` arguments are not advertised, and `login` is not
+// registered (the LLM never needs — or sees — a password or token).
 // -----------------------------------------------------------------
-function buildMcpServer() {
+function buildMcpServer(context = {}) {
+  const boundUserId = context.userId ? String(context.userId) : "";
+  const authField = boundUserId
+    ? {}
+    : {
+        authToken: z.string().describe("Token returned by the 'login' tool"),
+      };
+  const authNote = boundUserId ? "" : " Requires authToken from 'login'.";
+  const resolveUserId = (authToken) =>
+    boundUserId || jwtService.requireAuth(authToken).userId;
+
   const server = new McpServer({
     name: "profile-manager-mcp",
     version: "1.0.0",
   });
 
   // ---------------------------------------------------------------
-  // LOGIN — the only tool that doesn't require an authToken.
+  // LOGIN — only for direct MCP clients. Chatbot calls are already
+  // authenticated as the signed-in user, so login is not exposed there.
   // ---------------------------------------------------------------
-  server.registerTool(
-    "login",
-    {
-      title: "Login",
-      description:
-        "Log in with email and password to receive an authToken. Call this FIRST — every other tool requires the authToken this returns.",
-      inputSchema: {
-        email: z.string().email(),
-        password: z.string(),
+  if (!boundUserId) {
+    server.registerTool(
+      "login",
+      {
+        title: "Login",
+        description:
+          "Log in with email and password to receive an authToken. Call this FIRST — every other tool requires the authToken this returns.",
+        inputSchema: {
+          email: z.string().email(),
+          password: z.string(),
+        },
       },
-    },
-    async ({ email, password }) => {
-      try {
-        const user = await User.findOne({ email });
-        if (!user) return errorResult(new Error("Invalid email or password"));
+      async ({ email, password }) => {
+        try {
+          const user = await User.findOne({ email });
+          if (!user) return errorResult(new Error("Invalid email or password"));
 
-        const isMatch = await user.comparePassword(password);
-        if (!isMatch)
-          return errorResult(new Error("Invalid email or password"));
+          const isMatch = await user.comparePassword(password);
+          if (!isMatch)
+            return errorResult(new Error("Invalid email or password"));
 
-        const authToken = jwtService.sign({
-          userId: user._id.toString(),
-          role: user.role,
-        });
+          const authToken = jwtService.sign({
+            userId: user._id.toString(),
+            role: user.role,
+          });
 
-        return textResult({
-          message:
-            "Login successful. Use this authToken in every subsequent tool call.",
-          authToken,
-          expiresIn: jwtService.expiresIn,
-          userId: user._id.toString(),
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
+          return textResult({
+            message:
+              "Login successful. Use this authToken in every subsequent tool call.",
+            authToken,
+            expiresIn: jwtService.expiresIn,
+            userId: user._id.toString(),
+          });
+        } catch (err) {
+          return errorResult(err);
+        }
+      },
+    );
+  }
 
   // ---------------------------------------------------------------
   // GET PROFILE
@@ -218,14 +239,15 @@ function buildMcpServer() {
     {
       title: "Get Profile",
       description:
-        "Get your full profile (personal details, contact, education, experience, projects, skills, resumes, certifications). Requires authToken from 'login'. Password is never returned.",
+        "Get your full profile (personal details, contact, education, experience, projects, skills, resumes, certifications). Password is never returned." +
+        authNote,
       inputSchema: {
-        authToken: z.string().describe("Token returned by the 'login' tool"),
+        ...authField,
       },
     },
     async ({ authToken }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findById(userId).select("-password -otp");
         if (!user) return errorResult(new Error("User not found"));
         return textResult(user);
@@ -243,9 +265,10 @@ function buildMcpServer() {
     {
       title: "Update Personal Details",
       description:
-        "Update personalDetails fields (firstName, lastName, profileName, profileDescription, jobRole). All optional — only send fields you want to change. Requires authToken from 'login'.",
+        "Update personalDetails fields (firstName, lastName, profileName, profileDescription, jobRole). All optional — only send fields you want to change." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         data: z
           .object({
             firstName: z.string().optional(),
@@ -259,7 +282,7 @@ function buildMcpServer() {
     },
     async ({ authToken, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findByIdAndUpdate(
           userId,
           { $set: { personalDetails: data } },
@@ -281,9 +304,10 @@ function buildMcpServer() {
     {
       title: "Update Contact Details",
       description:
-        "Update contactDetails (phones, addresses, socialLinks). Max 2 phones and 2 addresses. Requires authToken from 'login'.",
+        "Update contactDetails (phones, addresses, socialLinks). Max 2 phones and 2 addresses." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         data: z
           .object({
             phones: z
@@ -329,7 +353,7 @@ function buildMcpServer() {
     },
     async ({ authToken, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findByIdAndUpdate(
           userId,
           { $set: { contactDetails: data } },
@@ -358,17 +382,17 @@ function buildMcpServer() {
         "- projects: title, description required; company required if projectType='Professional' (no date fields exist on projects — dates live on the linked experience)\n" +
         "- skills: name, category, level required\n" +
         "- resumes: fileName, filePath required\n" +
-        "- certifications: name, issuingOrganization, issueDate required\n" +
-        "Requires authToken from 'login'.",
+        "- certifications: name, issuingOrganization, issueDate required" +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         section: sectionEnum,
         data: z.record(z.any()).describe("Fields for the new item"),
       },
     },
     async ({ authToken, section, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
 
         // Validate against the section's schema before touching the DB
         const schema = SECTION_SCHEMAS[section];
@@ -398,10 +422,10 @@ function buildMcpServer() {
       title: "Update Section Item",
       description:
         "Update an existing item (by its subdocument _id) within one of: education, experience, projects, skills, resumes, certifications. " +
-        "Only send the fields you want to change — partial updates are validated against the same schema as add_section_item, but all fields become optional. " +
-        "Requires authToken from 'login'.",
+        "Only send the fields you want to change — partial updates are validated against the same schema as add_section_item, but all fields become optional." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         section: sectionEnum,
         itemId: z.string().describe("The subdocument's _id"),
         data: z.record(z.any()).describe("Fields to update on that item"),
@@ -409,7 +433,7 @@ function buildMcpServer() {
     },
     async ({ authToken, section, itemId, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
 
         // Partial validation: same field types/enums, but nothing required
         // (the item already exists, so we only check the fields being changed).
@@ -459,16 +483,17 @@ function buildMcpServer() {
     {
       title: "Delete Section Item",
       description:
-        "Delete an item (by its subdocument _id) from one of: education, experience, projects, skills, resumes, certifications. Requires authToken from 'login'.",
+        "Delete an item (by its subdocument _id) from one of: education, experience, projects, skills, resumes, certifications." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         section: sectionEnum,
         itemId: z.string(),
       },
     },
     async ({ authToken, section, itemId }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findById(userId);
         if (!user) return errorResult(new Error("User not found"));
 
@@ -495,14 +520,15 @@ function buildMcpServer() {
     {
       title: "List Certifications",
       description:
-        "List your certifications, most recently issued first. Each item includes its _id (needed for update/delete) and an isExpired flag. Requires authToken from 'login'.",
+        "List your certifications, most recently issued first. Each item includes its _id (needed for update/delete) and an isExpired flag." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
       },
     },
     async ({ authToken }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findById(userId).select("certifications");
         if (!user) return errorResult(new Error("User not found"));
 
@@ -525,15 +551,16 @@ function buildMcpServer() {
     {
       title: "Add Certification",
       description:
-        "Add a certification. name, issuingOrganization and issueDate are required; omit expirationDate if it never expires. Requires authToken from 'login'.",
+        "Add a certification. name, issuingOrganization and issueDate are required; omit expirationDate if it never expires." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         data: CertificationToolInput.describe("The certification to add"),
       },
     },
     async ({ authToken, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
 
         const parsed = CertificationInput.safeParse(data);
         if (!parsed.success) return zodErrorResult(parsed.error);
@@ -562,16 +589,17 @@ function buildMcpServer() {
     {
       title: "Update Certification",
       description:
-        "Update a certification by its _id (from list_certifications). Only send the fields you want to change. Requires authToken from 'login'.",
+        "Update a certification by its _id (from list_certifications). Only send the fields you want to change." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         certificationId: z.string().describe("The certification's _id"),
         data: CertificationToolInput.partial().describe("Fields to update"),
       },
     },
     async ({ authToken, certificationId, data }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
 
         const parsed = CertificationInput.partial().safeParse(data);
         if (!parsed.success) return zodErrorResult(parsed.error);
@@ -603,15 +631,16 @@ function buildMcpServer() {
     {
       title: "Delete Certification",
       description:
-        "Delete a certification by its _id (from list_certifications). Requires authToken from 'login'.",
+        "Delete a certification by its _id (from list_certifications)." +
+        authNote,
       inputSchema: {
-        authToken: z.string(),
+        ...authField,
         certificationId: z.string().describe("The certification's _id"),
       },
     },
     async ({ authToken, certificationId }) => {
       try {
-        const { userId } = jwtService.requireAuth(authToken);
+        const userId = resolveUserId(authToken);
         const user = await User.findById(userId).select("certifications");
         if (!user) return errorResult(new Error("User not found"));
 
@@ -634,13 +663,56 @@ function buildMcpServer() {
 // -----------------------------------------------------------------
 // Express router: mount this at /mcp in your existing app
 // -----------------------------------------------------------------
+const CHATBOT_USER_HEADER = "x-chatbot-user-token";
+
+// The chatbot calls this endpoint with MCP_API_KEY (checked by requireMcpKey
+// before this router) and forwards the signed-in user's chatbot JWT in
+// x-chatbot-user-token. Only trust that header because the request already
+// passed requireMcpKey; the token itself is still verified with the chatbot
+// JWT secret, so it cannot be forged.
+function contextFromRequest(req) {
+  const raw = req.get(CHATBOT_USER_HEADER);
+  if (!raw) return { context: {}, error: null };
+
+  const token = String(raw).replace(/^Bearer\s+/i, "").trim();
+  const payload = verifyChatbotToken(token);
+  if (!payload) {
+    return {
+      context: null,
+      error: { status: 401, code: -32001, message: "Invalid or expired user token" },
+    };
+  }
+
+  const userId = payload.profileId ?? payload.userId ?? payload.sub;
+  if (!userId) {
+    return {
+      context: null,
+      error: { status: 403, code: -32002, message: "User token has no user id" },
+    };
+  }
+
+  return {
+    context: { userId: String(userId), role: payload.role || "user" },
+    error: null,
+  };
+}
+
 export function createMcpRouter() {
   const router = express.Router();
   router.use(express.json());
 
   router.post("/", async (req, res) => {
     try {
-      const server = buildMcpServer();
+      const { context, error } = contextFromRequest(req);
+      if (error) {
+        return res.status(error.status).json({
+          jsonrpc: "2.0",
+          error: { code: error.code, message: error.message },
+          id: null,
+        });
+      }
+
+      const server = buildMcpServer(context);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined, // stateless
       });

@@ -6,6 +6,7 @@
  *   1. issueChatbotToken(user)  -> JWT with role + profileId, signed with JWT_SECRET
  *   2. chatbotDataRouter(load)  -> GET /chatbot/profiles (key-protected JSON for the bot)
  *   3. requireMcpKey            -> middleware protecting the existing /mcp endpoint
+ *   4. verifyChatbotToken(token)-> validates a chatbot token (used by /mcp)
  *
  * Environment variables (in this backend's .env):
  *   CHATBOT_JWT_SECRET secret used only for chatbot tokens. If unset, JWT_SECRET is reused.
@@ -114,6 +115,23 @@ function chatbotDataRouter(loadData) {
 }
 
 /**
+ * Verify a chatbot token (issued by issueChatbotToken) and return its payload,
+ * or null when the token is missing / invalid / expired / not configured.
+ * Used by the read-only profile route and by the MCP endpoint (the chatbot
+ * forwards the signed-in user's token in x-chatbot-user-token so MCP tools can
+ * act as that user without asking the LLM for credentials).
+ */
+function verifyChatbotToken(token) {
+  const secret = tokenSecret();
+  if (!secret || !token) return null;
+  try {
+    return jwt.verify(String(token), secret, { algorithms: ["HS256"] });
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
  * Verify the token issued by issueChatbotToken(). This is separate from
  * jwtService: MCP tools use `userId`, while chatbot tokens use `profileId`.
  */
@@ -121,16 +139,12 @@ function requireChatbotAuth(req, res, next) {
   const h = req.get("authorization") || "";
   const token = h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
   if (!token) return res.status(401).json({ error: "chatbot_token_required" });
+  if (!tokenSecret()) return res.status(503).json({ error: "chatbot_token_not_configured" });
 
-  const secret = tokenSecret();
-  if (!secret) return res.status(503).json({ error: "chatbot_token_not_configured" });
-
-  try {
-    req.chatbotPrincipal = jwt.verify(token, secret, { algorithms: ["HS256"] });
-    next();
-  } catch (err) {
-    return res.status(401).json({ error: "invalid_chatbot_token" });
-  }
+  const payload = verifyChatbotToken(token);
+  if (!payload) return res.status(401).json({ error: "invalid_chatbot_token" });
+  req.chatbotPrincipal = payload;
+  next();
 }
 
 /**
@@ -176,5 +190,6 @@ module.exports = {
   chatbotDataRouter,
   chatbotProfileRouter,
   requireChatbotAuth,
+  verifyChatbotToken,
   requireMcpKey,
 };
