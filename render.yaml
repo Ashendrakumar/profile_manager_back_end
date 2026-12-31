@@ -1,0 +1,79 @@
+# Render Blueprint for the Profile Manager API.
+# Render dashboard -> New -> Blueprint -> pick this repo. Values marked
+# "sync: false" are asked for in the dashboard on first deploy (secrets are
+# never stored here).
+services:
+  - type: web
+    name: profile-manager-back-end
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: 10000
+
+      # --- Database ---
+      - key: MONGO_URI
+        sync: false
+
+      # --- Auth / tokens ---
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false # signs refresh tokens; falls back to JWT_SECRET if unset
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: ACCESS_TOKEN_EXPIRY
+        value: 1h
+      - key: REFRESH_TOKEN_EXPIRY_DAYS
+        value: 30
+
+      # --- Public URLs ---
+      - key: BASE_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: PORTFOLIO_URL
+        sync: false
+
+      # --- Email (Brevo HTTPS API) ---
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+
+      # --- Google OAuth ---
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_CALLBACK_URL
+        sync: false
+
+      # --- File storage (Cloudflare R2 in production) ---
+      - key: STORAGE_DRIVER
+        value: r2
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false
+
+      # --- MCP / chatbot integration ---
+      - key: MCP_JWT_SECRET
+        sync: false
+      - key: MCP_API_KEY
+        sync: false
+      - key: CHATBOT_DATA_KEY
+        sync: false
+      - key: CHATBOT_JWT_SECRET
+        sync: false
+      - key: CHATBOT_TOKEN_TTL
+        value: "4h"

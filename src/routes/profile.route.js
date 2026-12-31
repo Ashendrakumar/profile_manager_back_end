@@ -465,6 +465,7 @@ import {
   deleteProject,
   // Skills
   getSkills,
+  getSkillSuggestions,
   addSkill,
   updateSkill,
   deleteSkill,
@@ -512,6 +513,7 @@ router.delete("/projects/:projectId", deleteProject);
 
 // Skills routes
 router.get("/skills", getSkills);
+router.get("/skills/suggestions", getSkillSuggestions);
 router.post("/skills", addSkill);
 router.put("/skills/:skillId", updateSkill);
 router.delete("/skills/:skillId", deleteSkill);

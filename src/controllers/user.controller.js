@@ -7,6 +7,16 @@ import * as storage from "../services/storageService.js";
 import { sendOtpEmail } from "../utils/emailService.js";
 import { getGoogleAuthUrl, getGoogleUserProfile } from "../utils/googleAuth.js";
 import integration from "../chatbot-integration.cjs";
+import {
+  issueTokenPair,
+  rotateRefreshToken,
+  verifyRefreshToken,
+  revokeRefreshToken,
+} from "../services/tokenService.js";
+import {
+  notifySecurityAlert,
+  maybeSendProfileReminder,
+} from "../services/notificationService.js";
 
 const { jwtSecret } = config;
 const { issueChatbotTokenSafe } = integration;
@@ -162,14 +172,13 @@ const verifyOtp = async (req, res) => {
     user.otpExpiry = null;
     await user.save();
 
-    // Issue JWT
-    const token = jwt.sign({ userId: user._id, role: user.role }, jwtSecret, {
-      expiresIn: "1h",
-    });
+    // Issue short-lived access token + rotating refresh token
+    const { accessToken, refreshToken } = await issueTokenPair(user);
 
     res.status(200).json({
       message: "Email verified successfully! Welcome aboard.",
-      accessToken: token,
+      accessToken,
+      refreshToken,
       chatbotToken: issueChatbotTokenSafe(user),
       user: {
         id: user._id.toString(),
@@ -261,22 +270,32 @@ const loginUser = async (req, res) => {
       });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    // OAuth-only accounts have no password and must sign in with Google.
+    const isMatch = user.password
+      ? await bcrypt.compare(password, user.password)
+      : false;
     if (!isMatch) {
       return res
         .status(400)
         .json({ message: "Email or password is incorrect" });
     }
 
-    const token = jwt.sign({ userId: user._id, role: user.role }, jwtSecret, {
-      expiresIn: "1h",
-    });
+    const { accessToken, refreshToken } = await issueTokenPair(user);
 
     res.json({
-      accessToken: token,
+      accessToken,
+      refreshToken,
       chatbotToken: issueChatbotTokenSafe(user),
       user: mapUserData(user),
     });
+
+    // Fire-and-forget account notifications; they honour user settings.
+    void notifySecurityAlert(user._id, {
+      title: "New sign-in to your account",
+      message: `We noticed a new sign-in to your Profile Manager account on ${new Date().toUTCString()}. If this wasn't you, change your password right away.`,
+      subject: "New sign-in to your Profile Manager account",
+    });
+    void maybeSendProfileReminder(user._id);
   } catch (err) {
     res
       .status(400)
@@ -306,11 +325,58 @@ function mapUserData(user) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Logout
+// Refresh access token — rotates the refresh token and returns a new pair
+// ─────────────────────────────────────────────────────────────────────────────
+const refreshAccessToken = async (req, res) => {
+  try {
+    const { refreshToken } = req.body || {};
+    if (!refreshToken) {
+      return res.status(400).json({ message: "Refresh token is required" });
+    }
+
+    // Verify signature/expiry first so we know which user is refreshing.
+    const decoded = verifyRefreshToken(refreshToken);
+    const user = await User.findById(decoded.userId);
+    if (!user) {
+      return res.status(401).json({
+        message: "User not found",
+        code: "REFRESH_TOKEN_INVALID",
+      });
+    }
+
+    const { accessToken, refreshToken: newRefreshToken } =
+      await rotateRefreshToken(user, refreshToken);
+
+    res.json({
+      accessToken,
+      refreshToken: newRefreshToken,
+      chatbotToken: issueChatbotTokenSafe(user),
+      user: mapUserData(user),
+    });
+  } catch (err) {
+    res.status(err.status || 401).json({
+      message: err.message || "Invalid or expired refresh token",
+      code: "REFRESH_TOKEN_INVALID",
+    });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Logout — revokes the presented refresh token (if any)
 // ─────────────────────────────────────────────────────────────────────────────
 const logoutUser = async (req, res) => {
+  try {
+    const { refreshToken } = req.body || {};
+    if (refreshToken) {
+      const decoded = verifyRefreshToken(refreshToken);
+      const user = await User.findById(decoded.userId).select("refreshTokens");
+      if (user) await revokeRefreshToken(user, refreshToken);
+    }
+  } catch {
+    // Invalid/expired tokens are already unusable; logout always succeeds.
+  }
   res.json({
-    message: "Logout successful on client side by deleting the token.",
+    message: "Logout successful. Refresh token revoked.",
   });
 };
 
@@ -319,7 +385,9 @@ const logoutUser = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 const getAllUsers = async (req, res) => {
   try {
-    const users = await User.find().select("-password -otp");
+    const users = await User.find().select(
+      "-password -otp -otpExpiry -refreshTokens",
+    );
     res.json(users);
   } catch (err) {
     res
@@ -342,7 +410,9 @@ const getUserById = async (req, res) => {
       });
     }
 
-    const user = await User.findById(id).select("-password -otp");
+    const user = await User.findById(id).select(
+      "-password -otp -otpExpiry -refreshTokens",
+    );
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -361,7 +431,7 @@ const getUserById = async (req, res) => {
 const getCurrentUser = async (req, res) => {
   try {
     const user = await User.findById(req.user.userId).select(
-      "-password -otp -otpExpiry",
+      "-password -otp -otpExpiry -refreshTokens",
     );
     if (!user) {
       return res.status(404).json({ message: "User not found" });
@@ -563,17 +633,14 @@ const googleAuthCallback = async (req, res) => {
       await user.save();
     }
 
-    // ── Issue JWT ──────────────────────────────────────────────────────────────
-    const token = jwt.sign(
-      { userId: user._id, role: user.role },
-      config.jwtSecret,
-      { expiresIn: "1h" }
-    );
+    // ── Issue access + refresh tokens ──────────────────────────────────────────
+    const { accessToken, refreshToken } = await issueTokenPair(user);
 
-    // ── Redirect to frontend with token and basic user info in query params ────
+    // ── Redirect to frontend with tokens and basic user info in query params ───
     const chatbotToken = issueChatbotTokenSafe(user);
     const params = new URLSearchParams({
-      token,
+      token: accessToken,
+      refreshToken,
       userId: user._id.toString(),
       name: user.username,
       email: user.email,
@@ -597,6 +664,7 @@ export {
   registerUser,
   loginUser,
   logoutUser,
+  refreshAccessToken,
   getAllUsers,
   getUserById,
   getCurrentUser,

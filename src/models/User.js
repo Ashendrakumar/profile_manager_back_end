@@ -93,6 +93,9 @@ const ExperienceSchema = new mongoose.Schema(
         { _id: false },
       ),
     ],
+    // Projects explicitly linked to this role by the member. Company-matched
+    // Professional projects are merged with these on read/write.
+    manualProjectIds: [{ type: mongoose.Schema.Types.ObjectId }],
   },
   { timestamps: true },
 );
@@ -221,6 +224,20 @@ const UserSchema = new mongoose.Schema(
     resume: { type: String, default: "" },
     resumes: { type: [ResumeSchema], default: [] },
     certifications: [CertificationSchema],
+    // Refresh tokens: only SHA-256 hashes are stored, one per active session.
+    refreshTokens: [
+      new mongoose.Schema(
+        {
+          tokenHash: { type: String, required: true },
+          expiresAt: { type: Date, required: true },
+          createdAt: { type: Date, default: Date.now },
+        },
+        { _id: false },
+      ),
+    ],
+    // Throttling timestamps for notification emails.
+    lastProfileReminderAt: { type: Date, default: null },
+    lastCertificationReminderAt: { type: Date, default: null },
     // Profile Completion Tracking
     profileCompletion: {
       percentage: {

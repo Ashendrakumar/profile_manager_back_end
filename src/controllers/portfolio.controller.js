@@ -2,6 +2,7 @@ import User from "../models/User.js";
 import Setting from "../models/Setting.js";
 import config from "../config/config.js";
 import mapUserToPortfolio from "../mappers/portfolio.mapper.js";
+import { notifyProductUpdate } from "../services/notificationService.js";
 
 const { portfolioUrl } = config;
 
@@ -80,6 +81,10 @@ const calculateProfileCompletion = (user) => {
     totalPercentage += weights.skills;
   }
 
+  if (user.portfolio?.link && user.portfolio.link.trim()) {
+    totalPercentage += weights.portfolio;
+  }
+
   if (user.profileImage && user.profileImage.trim()) {
     totalPercentage += weights.profileImage;
   }
@@ -95,7 +100,7 @@ const generatePortfolioLink = async (req, res) => {
   try {
     const userId = req.user.userId;
     const user = await User.findById(userId).select(
-      "portfolio username personalDetails contactDetails email education experience projects skills profileImage resume resumes"
+      "portfolio username personalDetails contactDetails email education experience projects skills profileImage resume resumes",
     );
 
     if (!user) {
@@ -141,6 +146,15 @@ const generatePortfolioLink = async (req, res) => {
     res.json({
       message: "Portfolio link generated successfully",
       data: { link, isGenerated: true, completionPercentage },
+    });
+
+    // Tell opted-in members their portfolio is live (honours productUpdates).
+    void notifyProductUpdate(userId, {
+      title: "Your portfolio is live",
+      message: `Your public portfolio is ready to share: ${link}`,
+      subject: "Your Profile Manager portfolio is live",
+      ctaText: "View portfolio",
+      ctaUrl: link,
     });
   } catch (err) {
     res.status(500).json({

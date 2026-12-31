@@ -188,6 +188,7 @@ import {
   updateUser,
   deleteUser,
   logoutUser,
+  refreshAccessToken,
   verifyOtp,
   resendOtp,
   googleAuthRedirect,
@@ -202,6 +203,7 @@ const router = express.Router();
 // Public routes
 router.post("/register", registerUser);
 router.post("/login", loginUser);
+router.post("/refresh", refreshAccessToken);
 router.post("/logout", logoutUser);
 router.post("/verify-otp", verifyOtp);
 router.post("/resend-otp", resendOtp);

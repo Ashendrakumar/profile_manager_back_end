@@ -3,6 +3,7 @@ import Setting, { SETTING_SECTIONS } from "../models/Setting.js";
 import Folder from "../models/Folder.js";
 import Document from "../models/Document.js";
 import * as storage from "../services/storageService.js";
+import { notifySecurityAlert } from "../services/notificationService.js";
 
 const MIN_PASSWORD_LENGTH = 6;
 
@@ -169,6 +170,13 @@ const changePassword = async (req, res) => {
     await user.save();
 
     res.json({ message: "Password updated successfully" });
+
+    // Fire-and-forget security notification (honours securityAlerts setting).
+    void notifySecurityAlert(user._id, {
+      title: "Your password was changed",
+      message: `The password for your Profile Manager account was changed on ${new Date().toUTCString()}. If you didn't make this change, reset your password immediately.`,
+      subject: "Your Profile Manager password was changed",
+    });
   } catch (err) {
     res
       .status(500)
