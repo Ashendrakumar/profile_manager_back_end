@@ -101,6 +101,8 @@ const {
   uploadHeroImages,
   uploadResumePdf,
   getResumes,
+  getResumeTemplates,
+  generateResume,
   setPrimaryResume,
   deleteResume,
   downloadFileByPath,
@@ -134,6 +136,8 @@ router.post("/resume-upload", resumeUploader.single("resume"), uploadResumePdf);
 
 // Resume list management
 router.get("/resumes", getResumes);
+router.get("/resume/templates", getResumeTemplates);
+router.post("/resume/generate", generateResume);
 router.patch("/resume/:resumeId/primary", setPrimaryResume);
 router.delete("/resume/:resumeId", deleteResume);
 

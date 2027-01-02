@@ -178,12 +178,19 @@ function arrayLimit(val) {
 }
 
 // A user can store multiple resumes; exactly one is marked primary and that
-// is the one surfaced on the public portfolio.
+// is the one surfaced on the public portfolio. Resumes can either be uploaded
+// by the user or generated from their profile data using a PDF template.
 const ResumeSchema = new mongoose.Schema(
   {
     fileName: { type: String, required: true },
     filePath: { type: String, required: true },
     isPrimary: { type: Boolean, default: false },
+    source: {
+      type: String,
+      enum: ["uploaded", "generated"],
+      default: "uploaded",
+    },
+    template: { type: String, default: "" },
   },
   { timestamps: true },
 );

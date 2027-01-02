@@ -1,6 +1,14 @@
 import { createUploader } from "../middlewares/upload.js";
 import User from "../models/User.js";
+import Setting from "../models/Setting.js";
+import mapUserToPortfolio from "../mappers/portfolio.mapper.js";
 import * as storage from "../services/storageService.js";
+import {
+  RESUME_TEMPLATES,
+  buildResumeFileName,
+  generateResumePdf,
+  normalizeTemplateId,
+} from "../services/resumeService.js";
 
 // Hero images are uploaded inside the controller (multiple files), so this
 // uploader lives here. Profile/resume uploaders are wired in upload.route.js.
@@ -30,6 +38,8 @@ const formatResume = (resume) => ({
   filePath: resume.filePath,
   downloadUrl: storage.resolveUrl(resume.filePath),
   isPrimary: resume.isPrimary,
+  source: resume.source || "uploaded",
+  template: resume.template || "",
   uploadedAt: resume.createdAt,
 });
 
@@ -178,6 +188,7 @@ const uploadResumePdf = async (req, res) => {
       fileName: req.file.originalname,
       filePath: resumePath,
       isPrimary: isFirstResume,
+      source: "uploaded",
     };
 
     user.resumes.push(resume);
@@ -186,6 +197,86 @@ const uploadResumePdf = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Resume uploaded successfully",
+      resumes: formatResumes(user.resumes),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+// ===============================
+// Resume Templates (for generation)
+// ===============================
+
+const getResumeTemplates = async (req, res) => {
+  return res.status(200).json({
+    success: true,
+    templates: RESUME_TEMPLATES,
+  });
+};
+
+// ===============================
+// Generate Resume PDF from the user's portfolio data
+// ===============================
+
+const generateResume = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const template = normalizeTemplateId(req.body?.template);
+    const makePrimary = req.body?.makePrimary === true;
+
+    const user = await User.findById(userId).select("-password");
+    if (!user) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found" });
+    }
+
+    // Use the exact same public portfolio payload that GET /api/portfolio/:id
+    // returns, so the generated resume reflects what is on the portfolio.
+    const settings = await Setting.findOne({ user: user._id }).select(
+      "privacy",
+    );
+    const privacy = settings?.privacy?.toObject?.() || {};
+    const portfolio = mapUserToPortfolio(user, privacy);
+
+    const { data, pdf } = await generateResumePdf(portfolio, template);
+    const fileName = buildResumeFileName(data.name, template);
+
+    const { storedValue } = await storage.save({
+      buffer: pdf,
+      folder: "portfolios",
+      originalName: fileName,
+      contentType: "application/pdf",
+      download: true,
+    });
+
+    const isFirstResume = (user.resumes?.length || 0) === 0;
+    const shouldBePrimary = isFirstResume || makePrimary;
+    if (shouldBePrimary) {
+      user.resumes.forEach((resume) => {
+        resume.isPrimary = false;
+      });
+    }
+
+    user.resumes.push({
+      fileName,
+      filePath: storedValue,
+      isPrimary: shouldBePrimary,
+      source: "generated",
+      template,
+    });
+    await user.save();
+
+    const created = user.resumes[user.resumes.length - 1];
+
+    return res.status(201).json({
+      success: true,
+      message: "Resume generated successfully",
+      resume: formatResume(created),
       resumes: formatResumes(user.resumes),
     });
   } catch (error) {
@@ -369,6 +460,8 @@ export {
   uploadHeroImages,
   uploadResumePdf,
   getResumes,
+  getResumeTemplates,
+  generateResume,
   setPrimaryResume,
   deleteResume,
   downloadFileByPath,

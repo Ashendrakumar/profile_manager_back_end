@@ -35,6 +35,30 @@ const hashOtp = (otp) => {
   return crypto.createHash("sha256").update(otp).digest("hex");
 };
 
+/**
+ * Local-development escape hatch: when email delivery is unavailable (for
+ * example Brevo's IP allowlist blocks the machine), log the OTP to the
+ * server console and let registration continue. Strictly disabled in
+ * production, and only active when EMAIL_DEV_FALLBACK=true is set explicitly.
+ */
+const isDevOtpFallbackEnabled = () =>
+  process.env.EMAIL_DEV_FALLBACK === "true" &&
+  process.env.NODE_ENV !== "production";
+
+const deliverOtp = async (email, otp, username) => {
+  try {
+    await sendOtpEmail(email, otp, username);
+    return { devFallback: false };
+  } catch (err) {
+    if (!isDevOtpFallbackEnabled()) throw err;
+    console.warn(
+      `[dev] Email delivery failed (${err.message}). EMAIL_DEV_FALLBACK is enabled; ` +
+        `OTP for ${email} is ${otp}`,
+    );
+    return { devFallback: true };
+  }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Register a new user — sends OTP email, does NOT return JWT yet
 // ─────────────────────────────────────────────────────────────────────────────
@@ -55,7 +79,20 @@ const registerUser = async (req, res) => {
         existingUser.otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 min
         await existingUser.save();
 
-        await sendOtpEmail(existingUser.email, otp, existingUser.username);
+        let delivery;
+        try {
+          delivery = await deliverOtp(
+            existingUser.email,
+            otp,
+            existingUser.username,
+          );
+        } catch (emailErr) {
+          console.error("Failed to send OTP email:", emailErr.message);
+          return res.status(500).json({
+            message:
+              "Failed to send verification email. Please check the email address and try again.",
+          });
+        }
 
         // Issue a short-lived OTP token so the frontend can navigate securely
         const otpToken = jwt.sign(
@@ -69,6 +106,7 @@ const registerUser = async (req, res) => {
             "Account pending verification. A new OTP has been sent to your email.",
           email: existingUser.email,
           otpToken,
+          ...(delivery.devFallback ? { devOtp: otp } : {}),
         });
       }
       return res
@@ -96,8 +134,9 @@ const registerUser = async (req, res) => {
     await user.save();
 
     // Send the OTP email (non-blocking error handling)
+    let delivery;
     try {
-      await sendOtpEmail(email, otp, username);
+      delivery = await deliverOtp(email, otp, username);
     } catch (emailErr) {
       console.error("Failed to send OTP email:", emailErr.message);
       // Clean up the user if email fails to avoid orphan records
@@ -118,6 +157,7 @@ const registerUser = async (req, res) => {
         "Registration successful! Please check your email for the verification code.",
       email,
       otpToken,
+      ...(delivery.devFallback ? { devOtp: otp } : {}),
     });
   } catch (err) {
     res
@@ -236,10 +276,11 @@ const resendOtp = async (req, res) => {
     user.otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
     await user.save();
 
-    await sendOtpEmail(user.email, otp, user.username);
+    const delivery = await deliverOtp(user.email, otp, user.username);
 
     res.status(200).json({
       message: "A new verification code has been sent to your email.",
+      ...(delivery.devFallback ? { devOtp: otp } : {}),
     });
   } catch (err) {
     res

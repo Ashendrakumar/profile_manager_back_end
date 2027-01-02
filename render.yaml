@@ -13,6 +13,8 @@ services:
     envVars:
       - key: PORT
         value: 10000
+      - key: NODE_ENV
+        value: production
 
       # --- Database ---
       - key: MONGO_URI
@@ -43,6 +45,11 @@ services:
         sync: false
       - key: EMAIL_USER
         sync: false
+      # Never log OTPs in production. Optional SMTP fallback vars
+      # (EMAIL_HOST, EMAIL_PORT, EMAIL_SECURE, EMAIL_SERVICE, EMAIL_PASS) can be
+      # added in the Render dashboard if Brevo API delivery is unavailable.
+      - key: EMAIL_DEV_FALLBACK
+        value: "false"
 
       # --- Google OAuth ---
       - key: GOOGLE_CLIENT_ID

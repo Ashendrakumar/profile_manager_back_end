@@ -160,6 +160,7 @@ const mapUserToPortfolio = (user, privacy = {}) => {
               user.experience?.find((exp) => exp.companyName === p.company)
                 ?.role || "",
             teamMembers: "1",
+            githubRepo: p.githubRepo || "",
             projectDetail: {
               description: p.description,
               keyFeatures: [],
@@ -187,6 +188,9 @@ const mapUserToPortfolio = (user, privacy = {}) => {
                 : exp.endDate?.toLocaleDateString()
             }`,
             projectsHandled: exp.projects?.length || 0,
+            roleDescription: exp.roleDescription || "",
+            responsibilities: exp.responsibilities || [],
+            technologiesUsed: exp.technologiesUsed || [],
           })) || [],
       },
 
@@ -199,6 +203,7 @@ const mapUserToPortfolio = (user, privacy = {}) => {
             name: s.name,
             icon: `${s?.name?.toLowerCase()?.trim()}`,
             level: mapSkillLevel(s.level),
+            category: s.category || "",
           })) || [],
       },
 
